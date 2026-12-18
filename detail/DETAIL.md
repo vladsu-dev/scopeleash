@@ -75,19 +75,21 @@ A typical agent instruction is simply:
 
 ## Install
 
-The bundle is not yet published to npm. Source and releases are public at
-[vladsu-dev/scopeleash](https://github.com/vladsu-dev/scopeleash). Use a local
-checkout: in DeepSeek Harness open **Plugins → Add plugin** and choose the
-checkout folder (or install it with `plugin_manager` `install_bundle`). The
-package declares its host bundle patch in `package.json`, its icon, and English,
-Russian and Chinese descriptions in `locale/`.
+The bundle is published in the npm package `scopeleash`; source and releases
+are at [vladsu-dev/scopeleash](https://github.com/vladsu-dev/scopeleash). In
+DeepSeek Harness, install a local checkout by opening **Plugins → Add plugin**
+and choosing its folder (or install it with `plugin_manager` `install_bundle`).
+The package declares its host bundle patch in `package.json`, its icon, and
+English, Russian and Chinese descriptions in `locale/`.
 
 The CLI needs Node.js 22+ and Git 2.40+. There are no third-party runtime
-dependencies. To use the terminal commands from the checkout:
+dependencies. Install it from npm:
 
 ```sh
-npm install --global .
+npm install --global scopeleash
 ```
+
+From a checkout, use `npm install --global .` instead.
 
 ## Permissions, data and limits
 

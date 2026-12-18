@@ -77,19 +77,21 @@ Host-only бандл DeepSeek Harness регистрирует **один инс
 
 ## Установка
 
-Бандл ещё не опубликован в npm. Исходники и релизы открыты в
-[vladsu-dev/scopeleash](https://github.com/vladsu-dev/scopeleash). Используйте
-локальную копию репозитория: в DeepSeek Harness откройте **Plugins → Add plugin**
-и выберите папку репозитория (или установите его через `plugin_manager`
-`install_bundle`). Пакет объявляет host-бандл в `package.json`, содержит иконку
-и английское, русское и китайское описания в `locale/`.
+Бандл опубликован в npm-пакете `scopeleash`; исходники и релизы открыты в
+[vladsu-dev/scopeleash](https://github.com/vladsu-dev/scopeleash). В DeepSeek
+Harness локальная копия устанавливается через **Plugins → Add plugin** с выбором
+папки репозитория (или через `plugin_manager` `install_bundle`). Пакет объявляет
+host-бандл в `package.json`, содержит иконку и английское, русское и китайское
+описания в `locale/`.
 
-CLI нужны Node.js 22+ и Git 2.40+. Сторонних runtime-зависимостей нет. Чтобы
-использовать терминальные команды из репозитория:
+CLI нужны Node.js 22+ и Git 2.40+. Сторонних runtime-зависимостей нет.
+Установите его из npm:
 
 ```sh
-npm install --global .
+npm install --global scopeleash
 ```
+
+Из локальной копии используйте `npm install --global .`.
 
 ## Разрешения, данные и ограничения
 

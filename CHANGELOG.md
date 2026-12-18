@@ -4,14 +4,18 @@ All notable changes to ScopeLeash are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and releases follow
 [Semantic Versioning](https://semver.org/).
 
-## [0.1.1] — 2026-12-19
+## [0.1.2] — 2026-12-19
 
 ### Fixed
 
-- The published `bin` entry now uses the package-relative path
-  `bin/scopeleash.js`. npm 12 strips `bin` entries that start with `./` during
-  publish, which left the initial npm staging build without a `scopeleash`
-  executable. The prepack check now rejects leading `./` in `bin` targets.
+- Normalized the `bin.scopeleash` path to `bin/scopeleash.js` without a leading
+  `./`, eliminating npm 12's publish-time invalid-bin warning. The 0.1.0
+  tarball itself installed and ran correctly from npm; the prepack check now
+  rejects leading `./` in `bin` targets so future manifests stay canonical.
+
+### Changed
+
+- Installation docs now point to npm (`npm install --global scopeleash`).
 
 ## [0.1.0] — 2026-12-19
 
@@ -60,4 +64,3 @@ First public preview. Built as a zero-dependency Node.js CLI and library.
   nested worktree blocks `start` or returns `NO VERDICT` on `check` instead of a
   silent PASS.
 - Requires Node.js 22+ and Git 2.40+ for attribute-independent tree diffs.
-- Not yet published to npm. Install from a checkout or a packed tarball.

@@ -7,7 +7,7 @@
 <p align="center"><strong>Prompts ask an agent to stay in scope.<br>ScopeLeash makes the diff show whether it did.</strong></p>
 
 <p align="center">
-  <img alt="status: v0.1.1 preview" src="https://img.shields.io/badge/status-v0.1.1_preview-D7FF4F?style=flat-square&labelColor=151A13">
+  <img alt="status: v0.1.2 preview" src="https://img.shields.io/badge/status-v0.1.2_preview-D7FF4F?style=flat-square&labelColor=151A13">
   <img alt="Node.js 22+" src="https://img.shields.io/badge/node-%E2%89%A522-5FA04E?style=flat-square&labelColor=151A13">
   <img alt="zero runtime dependencies" src="https://img.shields.io/badge/runtime_deps-0-D7FF4F?style=flat-square&labelColor=151A13">
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square&labelColor=151A13">
@@ -44,12 +44,12 @@ The rules are small enough to hold in your head:
 ## Quick start
 
 Requirements: **Node.js 22+**, **Git 2.40+**, and a Git repository. There are
-no runtime dependencies. The package is not yet in the npm registry; source and
-releases are public at [vladsu-dev/scopeleash](https://github.com/vladsu-dev/scopeleash).
-Install from a checkout:
+no runtime dependencies. The package is published on npm as `scopeleash`;
+source and releases are at [vladsu-dev/scopeleash](https://github.com/vladsu-dev/scopeleash).
+Install the CLI:
 
 ```sh
-npm install --global .
+npm install --global scopeleash
 
 cd /path/to/your/repository
 scopeleash start "Fix discount rounding" \
@@ -231,8 +231,8 @@ Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). The
 
 ## Roadmap
 
-Near-term, in order: publish the first npm release; add a GitHub Action that
-attaches the receipt to a pull request; add more dependency ecosystems only
+Near-term, in order: add a GitHub Action that attaches the receipt to a pull
+request; add more dependency ecosystems only
 with explicit fail-closed semantics. A few things are deliberately **not** on
 the roadmap: an LLM in the verdict path, silently editing permits, or claims
 of sandbox-grade enforcement.

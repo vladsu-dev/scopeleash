@@ -71,19 +71,19 @@ scopeleash widen --allow src/currency.js \
 
 ## 安装
 
-该 bundle 尚未发布到 npm。源代码和发布版本位于
-[vladsu-dev/scopeleash](https://github.com/vladsu-dev/scopeleash)。请使用
-本地仓库副本：在 DeepSeek Harness 中打开 **Plugins → Add plugin** 并选择
-仓库目录（或通过 `plugin_manager` 的 `install_bundle` 安装）。包在
-`package.json` 中声明了宿主 bundle 补丁，包含图标以及 `locale/` 中的英语、
-俄语和中文说明。
+该 bundle 发布在 npm 包 `scopeleash` 中；源代码和发布版本位于
+[vladsu-dev/scopeleash](https://github.com/vladsu-dev/scopeleash)。在
+DeepSeek Harness 中，可通过 **Plugins → Add plugin** 选择本地仓库目录安装
+（或通过 `plugin_manager` 的 `install_bundle` 安装）。包在 `package.json`
+中声明了宿主 bundle 补丁，包含图标以及 `locale/` 中的英语、俄语和中文说明。
 
-CLI 需要 Node.js 22+ 和 Git 2.40+，没有第三方运行时依赖。若要从仓库使用
-终端命令：
+CLI 需要 Node.js 22+ 和 Git 2.40+，没有第三方运行时依赖。从 npm 安装：
 
 ```sh
-npm install --global .
+npm install --global scopeleash
 ```
+
+若使用本地仓库副本，请运行 `npm install --global .`。
 
 ## 权限、数据与限制
 

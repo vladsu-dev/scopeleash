@@ -1,6 +1,6 @@
 {
   "name": "scopeleash",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "A scope permit for AI coding agents: agree on the blast radius before the first edit, then verify the real Git diff stayed inside the agreed paths and budgets.",
   "type": "module",
   "license": "MIT",
