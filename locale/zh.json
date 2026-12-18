@@ -2,6 +2,6 @@
   "meta": {
     "title": "ScopeLeash",
     "description": "给 AI 编程代理的范围许可证：编辑前约定影响范围，编辑后用 Git diff 验证是否越界。",
-    "detail": "detail/DETAIL.md"
+    "detail": "detail/DETAIL.zh.md"
   }
 }

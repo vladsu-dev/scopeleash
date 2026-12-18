@@ -77,6 +77,23 @@ if (problems.length === 0) {
     problems.push('index.js must inject the tools service');
   }
   if (typeof mod.apply !== 'function') problems.push('index.js must export apply(ctx)');
+  try {
+    // DSH resolves the package name mounted by the bundle patch, not index.js
+    // by path. Node's package self-reference exercises the same exports map.
+    const rootExport = await import(pkg.name);
+    if (
+      rootExport.name !== 'scopeleash' ||
+      typeof rootExport.apply !== 'function' ||
+      !Array.isArray(rootExport.inject) ||
+      !rootExport.inject.includes('tools')
+    ) {
+      problems.push(
+        `package root export "." must expose the DSH plugin (name, apply, inject); DSH mounts "${pkg.name}" through that export`,
+      );
+    }
+  } catch (error) {
+    problems.push(`package root export "${pkg.name}" cannot be imported: ${error.message}`);
+  }
 }
 
 const binFile = path.join(root, 'bin/scopeleash.js');

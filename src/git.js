@@ -1,6 +1,16 @@
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import { ScopeLeashError } from './errors.js';
@@ -14,21 +24,22 @@ const MAX_BUFFER = 64 * 1024 * 1024;
  *
  * @param {string} cwd
  * @param {string[]} args
- * @param {{ env?: NodeJS.ProcessEnv, allowFailure?: boolean }} [options]
- * @returns {{ status: number, stdout: string, stderr: string }}
+ * @param {{ env?: NodeJS.ProcessEnv, allowFailure?: boolean, encoding?: 'utf8' | 'buffer', input?: string | Buffer }} [options]
+ * @returns {{ status: number, stdout: string | Buffer, stderr: string | Buffer }}
  */
 export function git(cwd, args, options = {}) {
   const result = spawnSync('git', args, {
     cwd,
-    encoding: 'utf8',
+    encoding: options.encoding ?? 'utf8',
     env: options.env ?? process.env,
+    input: options.input,
     maxBuffer: MAX_BUFFER,
   });
   if (result.error) {
     if (result.error.code === 'ENOENT') {
       throw new ScopeLeashError('Git is not installed or is not on PATH.', {
         code: 'GIT_MISSING',
-        hint: 'ScopeLeash compares Git trees, so it needs Git 2.30+.',
+        hint: 'ScopeLeash compares Git trees with attribute-independent diffs, so it needs Git 2.40+.',
       });
     }
     throw new ScopeLeashError(`Could not run git: ${result.error.message}`, {
@@ -39,7 +50,10 @@ export function git(cwd, args, options = {}) {
   const stdout = result.stdout ?? '';
   const stderr = result.stderr ?? '';
   if (status !== 0 && !options.allowFailure) {
-    const detail = stderr.trim() || stdout.trim() || `exit status ${status}`;
+    const detail =
+      (Buffer.isBuffer(stderr) ? stderr.toString('utf8') : stderr).trim() ||
+      (Buffer.isBuffer(stdout) ? stdout.toString('utf8') : stdout).trim() ||
+      `exit status ${status}`;
     throw new ScopeLeashError(`git ${args[0]} failed: ${detail}`, { code: 'GIT_FAILED' });
   }
   return { status, stdout, stderr };
@@ -70,6 +84,52 @@ export function findRepositoryRoot(startDir) {
 }
 
 /**
+ * Return submodule paths whose worktrees carry uncommitted or untracked
+ * changes. A parent Git tree stores only each submodule's gitlink commit, so
+ * such worktree edits are not represented in the snapshot and must not be
+ * mistaken for an empty diff. Uninitialized submodules (no checkout and no
+ * `.git` entry) have no worktree changes to inspect. Gitlinks are read from
+ * the snapshot tree itself, so an untracked embedded repository that `git add`
+ * captured as a gitlink is subject to the same rule.
+ *
+ * @param {string} root
+ * @param {string} tree snapshot tree object id
+ * @returns {string[]}
+ */
+export function findDirtySubmodules(root, tree) {
+  const listing = git(root, ['ls-tree', '-r', '-z', tree]).stdout;
+  const gitlinks = [];
+  for (const entry of listing.split('\0')) {
+    const tab = entry.indexOf('\t');
+    if (tab === -1) continue;
+    const [mode, type] = entry.slice(0, tab).split(' ');
+    if (mode !== '160000' || type !== 'commit') continue;
+    const subPath = entry.slice(tab + 1);
+    if (!existsSync(path.join(root, subPath, '.git'))) continue;
+    gitlinks.push(subPath);
+  }
+  const dirty = [];
+  for (const subPath of gitlinks) {
+    const result = git(
+      root,
+      ['-C', path.join(root, subPath), 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'],
+      { allowFailure: true },
+    );
+    if (result.status !== 0) {
+      throw new ScopeLeashError(
+        `Could not inspect submodule "${subPath}": ${result.stderr.trim() || `git status exited ${result.status}`}`,
+        {
+          code: 'SUBMODULE_CHECK_FAILED',
+          hint: 'ScopeLeash refuses to skip a submodule it cannot read; check the submodule checkout and retry.',
+        },
+      );
+    }
+    if (result.stdout.trim() !== '') dirty.push(subPath);
+  }
+  return dirty;
+}
+
+/**
  * Ensure the ignored state directory exists. `.scopeleash/.gitignore` contains
  * a single "*" so permits, the ledger and temporary Git indexes never leak into
  * snapshots or commits, without touching the project's own .gitignore.
@@ -84,10 +144,12 @@ export function ensureStateDirectory(root) {
 }
 
 /**
- * Capture every non-ignored file currently in the worktree as a Git tree
- * object. A throwaway index is used, so the real index, HEAD, branches and
- * working files are never touched. Pre-existing staged, unstaged and
- * untracked-but-not-ignored work is part of the baseline.
+ * Capture every tracked file plus every untracked non-ignored file currently
+ * in the worktree as a Git tree object. The throwaway index starts as a copy
+ * of the real index, so tracked files remain tracked even when their names
+ * match an ignore rule. The real index, HEAD, branches and working files are
+ * never touched. Pre-existing staged, unstaged and untracked work is part of
+ * the baseline.
  *
  * @param {string} root repository root
  * @returns {string} tree object id
@@ -100,10 +162,60 @@ export function snapshotTree(root) {
     `snapshot-${process.pid}-${randomBytes(5).toString('hex')}.index`,
   );
   const env = { ...process.env, GIT_INDEX_FILE: indexFile };
+  let tree = null;
+  let failure = null;
   try {
+    const indexPath = git(root, ['rev-parse', '--git-path', 'index']).stdout.trim();
+    const sourceIndex = path.resolve(root, indexPath);
+    if (existsSync(sourceIndex)) {
+      try {
+        copyFileSync(sourceIndex, indexFile);
+      } catch (error) {
+        throw new ScopeLeashError(`Could not read the Git index for a snapshot: ${error.message}`, {
+          code: 'SNAPSHOT_FAILED',
+        });
+      }
+    }
+    // The copied index can carry assume-unchanged or skip-worktree bits that
+    // tell Git to ignore real worktree modifications. Clear assume-unchanged
+    // on every entry and skip-worktree on materialized entries of the
+    // throwaway index only. Non-materialized sparse entries keep their flag,
+    // so sparse checkouts still snapshot every tracked path.
+    const flags = git(root, ['ls-files', '-v', '-z'], { env }).stdout;
+    const assumeUnchanged = [];
+    const skipWorktree = [];
+    for (const entry of flags.split('\0')) {
+      if (entry.length < 3 || entry[1] !== ' ') continue;
+      const tag = entry[0];
+      const filePath = entry.slice(2);
+      if (tag >= 'a' && tag <= 'z') assumeUnchanged.push(filePath);
+      if (tag === 'S' || tag === 's') {
+        try {
+          lstatSync(path.join(root, filePath));
+          skipWorktree.push(filePath);
+        } catch {
+          // Absent paths outside a sparse-checkout cone stay absent.
+        }
+      }
+    }
+    if (assumeUnchanged.length > 0) {
+      git(root, ['update-index', '--no-assume-unchanged', '-z', '--stdin'], {
+        env,
+        input: `${assumeUnchanged.join('\0')}\0`,
+      });
+    }
+    if (skipWorktree.length > 0) {
+      git(root, ['update-index', '--no-skip-worktree', '-z', '--stdin'], {
+        env,
+        input: `${skipWorktree.join('\0')}\0`,
+      });
+    }
     let added;
     try {
-      added = git(root, ['add', '--all', '--', '.'], { env, allowFailure: true });
+      added = git(root, ['-c', 'core.fsmonitor=false', 'add', '--all', '--', '.'], {
+        env,
+        allowFailure: true,
+      });
     } catch (error) {
       if (error instanceof ScopeLeashError && error.code === 'GIT_MISSING') throw error;
       throw new ScopeLeashError(`Could not scan the worktree: ${error.message}`, {
@@ -123,14 +235,23 @@ export function snapshotTree(root) {
         { code: 'SNAPSHOT_FAILED' },
       );
     }
-    return written.stdout.trim();
-  } finally {
-    try {
-      if (existsSync(indexFile)) unlinkSync(indexFile);
-    } catch {
-      // Best effort cleanup of a temporary index inside ignored state.
-    }
+    tree = written.stdout.trim();
+  } catch (error) {
+    failure = error;
   }
+  let cleanupError = null;
+  try {
+    if (existsSync(indexFile)) unlinkSync(indexFile);
+  } catch (error) {
+    cleanupError = error;
+  }
+  if (failure) throw failure;
+  if (cleanupError) {
+    throw new ScopeLeashError(`Could not remove the temporary snapshot index: ${cleanupError.message}`, {
+      code: 'STATE_WRITE_FAILED',
+    });
+  }
+  return tree;
 }
 
 /**
@@ -154,9 +275,15 @@ export function treeExists(root, tree) {
  */
 export function readTreeFile(root, tree, filePath) {
   // `git show tree:path` is unambiguous even when path contains odd characters.
-  const result = git(root, ['show', `${tree}:${filePath}`], { allowFailure: true });
+  const result = git(root, ['show', `${tree}:${filePath}`], { allowFailure: true, encoding: 'buffer' });
   if (result.status !== 0) return null;
-  return result.stdout;
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(result.stdout);
+  } catch {
+    throw new ScopeLeashError(`${filePath} is not valid UTF-8; dependencies cannot be verified`, {
+      code: 'MANIFEST_ENCODING',
+    });
+  }
 }
 
 /**
@@ -265,8 +392,65 @@ export function diffTrees(root, baseTree, currentTree) {
       hint: 'Git may have pruned it. Abandon and start a fresh permit: scopeleash close --abandon --note "baseline lost"',
     });
   }
-  const names = git(root, ['diff-tree', '-r', '-M', '--name-status', '-z', baseTree, currentTree]);
-  const stats = git(root, ['diff-tree', '-r', '-M', '--numstat', '-z', baseTree, currentTree]);
+  // Diff attributes are data the change may itself edit. Reading them from the
+  // worktree, an in-tree .gitattributes or $GIT_DIR/info/attributes would let
+  // "-diff" turn a text file into a binary one and remove its lines from the
+  // budgets. Run diff-tree against a temporary bare Git directory with an
+  // empty info/attributes, pointing only at the real object database. Combine
+  // that with an empty attribute source, no system attributes and an empty
+  // global attributes file so diffs depend solely on the two snapshots.
+  const emptyTree = git(root, ['mktree'], { input: '' }).stdout.trim();
+  const objectsDir = path.resolve(root, git(root, ['rev-parse', '--git-path', 'objects']).stdout.trim());
+  let attrDir;
+  try {
+    attrDir = mkdtempSync(path.join(os.tmpdir(), 'scopeleash-attributes-'));
+  } catch (error) {
+    throw new ScopeLeashError(`Could not create a temporary attributes directory: ${error.message}`, {
+      code: 'STATE_WRITE_FAILED',
+    });
+  }
+  let names;
+  let stats;
+  let failure = null;
+  let cleanupError = null;
+  try {
+    git(root, ['init', '--bare', '-q', attrDir]);
+    rmSync(path.join(attrDir, 'info'), { recursive: true, force: true });
+    mkdirSync(path.join(attrDir, 'info'), { recursive: true });
+    writeFileSync(path.join(attrDir, 'info', 'attributes'), '', 'utf8');
+    const env = {
+      ...process.env,
+      GIT_DIR: attrDir,
+      GIT_OBJECT_DIRECTORY: objectsDir,
+      GIT_ATTR_NOSYSTEM: '1',
+    };
+    delete env.GIT_COMMON_DIR;
+    delete env.GIT_INDEX_FILE;
+    const diffArgs = [
+      '-c',
+      `core.attributesFile=${os.devNull}`,
+      `--attr-source=${emptyTree}`,
+      'diff-tree',
+      '-r',
+      '-M',
+    ];
+    names = git(root, [...diffArgs, '--name-status', '-z', baseTree, currentTree], { env });
+    stats = git(root, [...diffArgs, '--numstat', '-z', baseTree, currentTree], { env });
+  } catch (error) {
+    failure = error;
+  }
+  try {
+    rmSync(attrDir, { recursive: true, force: true });
+  } catch (error) {
+    cleanupError = error;
+  }
+  if (failure) throw failure;
+  if (cleanupError) {
+    throw new ScopeLeashError(
+      `Could not remove the temporary attributes directory: ${cleanupError.message}`,
+      { code: 'STATE_WRITE_FAILED' },
+    );
+  }
   const nameEntries = parseNameStatusZ(names.stdout);
   const numEntries = parseNumstatZ(stats.stdout);
   const keyOf = (from, to) => (from ? `${from}\0${to}` : `${to}`);

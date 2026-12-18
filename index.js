@@ -4,8 +4,9 @@
  * This host plugin never creates, widens, or closes a permit. It lets an agent
  * see the permit and verify its own work. Changing the contract stays a human
  * action in the terminal. Status is a pure read; check runs the same local
- * Git-backed verification as `scopeleash check`, which may create temporary
- * objects under `.scopeleash/` and in Git's object database. No network.
+ * Git-backed verification as `scopeleash check`, which may refresh a temporary
+ * index under `.scopeleash/` and write loose objects to Git's object database.
+ * No network.
  */
 import { checkPermit, permitStatus } from './src/lease.js';
 import { ScopeLeashError } from './src/errors.js';

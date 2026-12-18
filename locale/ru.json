@@ -2,6 +2,6 @@
   "meta": {
     "title": "ScopeLeash",
     "description": "Разрешение на радиус поражения для AI-агента: договоритесь о границах до первой правки и проверьте Git diff после неё.",
-    "detail": "detail/DETAIL.md"
+    "detail": "detail/DETAIL.ru.md"
   }
 }

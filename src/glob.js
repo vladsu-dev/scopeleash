@@ -43,11 +43,15 @@ export function normalizePattern(input) {
 }
 
 /**
- * Normalize a repository-relative path to POSIX form without leading "./".
+ * Normalize a repository-relative POSIX path without leading "./".
+ * Git always reports paths with "/" separators. A backslash is a literal
+ * character in a POSIX filename, not a separator, so it must be preserved:
+ * turning "src\escape.js" into "src/escape.js" would let a root file match
+ * a "src/**" rule. Pattern strings are normalized separately.
  * @param {string} path
  */
 export function normalizePath(path) {
-  let out = String(path).replace(/\\/g, '/');
+  let out = String(path);
   while (out.startsWith('./')) out = out.slice(2);
   return out.replace(/^\/+/, '');
 }

@@ -15,12 +15,13 @@ import { noActivePermit, ScopeLeashError, usageError } from './errors.js';
 import {
   diffTrees,
   ensureStateDirectory,
+  findDirtySubmodules,
   findRepositoryRoot,
   gitMetadata,
   snapshotTree,
   STATE_DIR,
 } from './git.js';
-import { checkPath, hasGlobMagic, normalizePattern } from './glob.js';
+import { checkPath, compileGlob, hasGlobMagic, normalizePattern } from './glob.js';
 
 export const SCHEMA_VERSION = 1;
 export const TOOL_VERSION = '0.1.0';
@@ -70,6 +71,92 @@ function requireRoot(options) {
   return root;
 }
 
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isNonEmptyString(value) {
+  return typeof value === 'string' && value.trim() !== '';
+}
+
+function patternsAreValid(value) {
+  if (!Array.isArray(value) || !value.every(isNonEmptyString)) return false;
+  return value.every((pattern) => {
+    try {
+      compileGlob(pattern);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * Validate every field the commands and reports rely on. A syntactically valid
+ * JSON file can still be the wrong shape (for example, after a manual edit or
+ * a partial write); treating that as an empty/default permit would silently
+ * weaken the contract, so report it as corrupt state and use the recovery path.
+ *
+ * @param {any} lease
+ * @returns {string | null}
+ */
+function leaseShapeProblem(lease) {
+  if (!isPlainObject(lease)) return 'expected a JSON object';
+  if (lease.schemaVersion !== SCHEMA_VERSION) return 'unsupported schemaVersion';
+  if (!isNonEmptyString(lease.id)) return 'missing or invalid id';
+  if (!isNonEmptyString(lease.intent)) return 'missing or invalid intent';
+  if (typeof lease.createdAt !== 'string' || Number.isNaN(Date.parse(lease.createdAt))) {
+    return 'missing or invalid createdAt';
+  }
+  if (typeof lease.baselineTree !== 'string' || !/^[0-9a-f]{40,64}$/i.test(lease.baselineTree)) {
+    return 'missing or invalid baselineTree';
+  }
+  if (!patternsAreValid(lease.allow)) return 'allow must be an array of valid patterns';
+  if (!patternsAreValid(lease.forbid)) return 'forbid must be an array of valid patterns';
+  if (!isPlainObject(lease.budget)) return 'budget must be an object';
+  for (const key of BUDGET_KEYS) {
+    const value = lease.budget[key];
+    if (!Number.isInteger(value) || value < 0) return `budget.${key} must be a non-negative integer`;
+  }
+  if (!Number.isInteger(lease.baselineDirtyCount) || lease.baselineDirtyCount < 0) {
+    return 'baselineDirtyCount must be a non-negative integer';
+  }
+  if (lease.baselineHead !== null && typeof lease.baselineHead !== 'string') {
+    return 'baselineHead must be a string or null';
+  }
+  if (lease.baselineBranch !== null && typeof lease.baselineBranch !== 'string') {
+    return 'baselineBranch must be a string or null';
+  }
+  if (lease.toolVersion !== undefined && typeof lease.toolVersion !== 'string') {
+    return 'toolVersion must be a string';
+  }
+  if (!Array.isArray(lease.amendments)) return 'amendments must be an array';
+  for (const [index, amendment] of lease.amendments.entries()) {
+    if (!isPlainObject(amendment)) return `amendments[${index}] must be an object`;
+    if (typeof amendment.at !== 'string' || Number.isNaN(Date.parse(amendment.at))) {
+      return `amendments[${index}].at must be a valid date string`;
+    }
+    if (!isNonEmptyString(amendment.reason)) return `amendments[${index}].reason must be a non-empty string`;
+    if (!patternsAreValid(amendment.addedAllow)) {
+      return `amendments[${index}].addedAllow must be an array of valid patterns`;
+    }
+    if (!isPlainObject(amendment.raised)) return `amendments[${index}].raised must be an object`;
+    for (const [key, change] of Object.entries(amendment.raised)) {
+      if (
+        !BUDGET_KEYS.includes(key) ||
+        !isPlainObject(change) ||
+        !Number.isInteger(change.from) ||
+        !Number.isInteger(change.to) ||
+        change.from < 0 ||
+        change.to <= change.from
+      ) {
+        return `amendments[${index}].raised.${key} must describe a budget increase`;
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Read the active permit, or null when there is none.
  * @param {string} root
@@ -86,8 +173,9 @@ export function readLease(root) {
       { code: 'STATE_CORRUPT', hint: 'Close it with: scopeleash close --abandon --note "corrupt state"' },
     );
   }
-  if (!lease || lease.schemaVersion !== SCHEMA_VERSION || !Array.isArray(lease.allow) || typeof lease.baselineTree !== 'string') {
-    throw new ScopeLeashError('The active permit file has an unsupported shape or version.', {
+  const problem = leaseShapeProblem(lease);
+  if (problem) {
+    throw new ScopeLeashError(`The active permit file has an unsupported shape or version: ${problem}.`, {
       code: 'STATE_CORRUPT',
       hint: 'Close it with: scopeleash close --abandon --note "unsupported state"',
     });
@@ -110,8 +198,15 @@ function writeLease(root, lease) {
 }
 
 function appendLedger(root, record) {
-  ensureStateDirectory(root);
-  appendFileSync(ledgerPath(root), `${JSON.stringify({ at: new Date().toISOString(), ...record })}\n`, 'utf8');
+  try {
+    ensureStateDirectory(root);
+    appendFileSync(ledgerPath(root), `${JSON.stringify({ at: new Date().toISOString(), ...record })}\n`, 'utf8');
+  } catch (error) {
+    if (error instanceof ScopeLeashError) throw error;
+    throw new ScopeLeashError(`Could not write the ledger: ${error.message}`, {
+      code: 'STATE_WRITE_FAILED',
+    });
+  }
 }
 
 /** Read all ledger records (oldest first). Useful for audits and demos. */
@@ -150,6 +245,7 @@ function preparePattern(input, root, flagName) {
   let normalized;
   try {
     normalized = normalizePattern(input);
+    compileGlob(normalized);
   } catch (error) {
     throw usageError(`${flagName}: ${error.message}`);
   }
@@ -223,6 +319,16 @@ export function startPermit(options) {
   }
   const budget = buildBudget(options.budgets ?? {});
   const baselineTree = snapshotTree(root);
+  const dirtySubmodules = findDirtySubmodules(root, baselineTree);
+  if (dirtySubmodules.length > 0) {
+    throw new ScopeLeashError(
+      `Submodule worktrees with uncommitted changes cannot be baselined: ${dirtySubmodules.join(', ')}.`,
+      {
+        code: 'SUBMODULE_DIRTY',
+        hint: 'Commit or stash changes inside each submodule first. ScopeLeash snapshots the parent tree, which records submodule commits but not a submodule worktree.',
+      },
+    );
+  }
   const metadata = gitMetadata(root);
   const createdAt = new Date().toISOString();
   const lease = {
@@ -319,6 +425,16 @@ export function checkPermit(options = {}) {
   const root = requireRoot(options);
   const lease = requireLease(root);
   const currentTree = snapshotTree(root);
+  const dirtySubmodules = findDirtySubmodules(root, currentTree);
+  if (dirtySubmodules.length > 0) {
+    throw new ScopeLeashError(
+      `Uncommitted changes inside submodule worktree(s) cannot be verified: ${dirtySubmodules.join(', ')}.`,
+      {
+        code: 'SUBMODULE_DIRTY',
+        hint: 'Commit the submodule changes so the parent gitlink records them, or discard them. A submodule worktree is outside the parent snapshot.',
+      },
+    );
+  }
   const rawChanges = diffTrees(root, lease.baselineTree, currentTree);
   const dependencies = collectNewDependencies(root, lease.baselineTree, currentTree, rawChanges);
   return buildReport(lease, rawChanges, dependencies);
@@ -449,13 +565,8 @@ export function closePermit(options = {}) {
     // longer be parsed (for example, after a crash or manual edit). Without
     // this, the hint printed by readLease would point at a command that fails.
     if (abandon && error instanceof ScopeLeashError && error.code === 'STATE_CORRUPT') {
-      try {
-        unlinkSync(leasePath(root));
-      } catch (removeError) {
-        throw new ScopeLeashError(`Could not remove the corrupt permit file: ${removeError.message}`, {
-          code: 'STATE_WRITE_FAILED',
-        });
-      }
+      // Record the recovery before removing the only copy of the broken state.
+      // If the ledger cannot be written, the permit remains in place for retry.
       appendLedger(root, {
         event: 'permit.recovered',
         permitId: null,
@@ -466,11 +577,58 @@ export function closePermit(options = {}) {
         error: error.message,
         note,
       });
+      try {
+        unlinkSync(leasePath(root));
+      } catch (removeError) {
+        throw new ScopeLeashError(`Could not remove the corrupt permit file: ${removeError.message}`, {
+          code: 'STATE_WRITE_FAILED',
+        });
+      }
       return { closed: true, abandoned: true, recovered: true, report: null, error: error.message };
     }
     throw error;
   }
-  const report = checkPermit({ root });
+  let report;
+  try {
+    report = checkPermit({ root });
+  } catch (error) {
+    // Explicit abandonment is the recovery path when verification itself is
+    // impossible (for example, Git pruned the baseline tree). Do not invent a
+    // PASS/FAIL receipt: record that the close was unverified and keep the
+    // original error in the ledger.
+    if (!abandon) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    const errorCode = error instanceof ScopeLeashError ? error.code : 'UNEXPECTED_ERROR';
+    appendLedger(root, {
+      event: 'permit.recovered',
+      permitId: lease.id,
+      intent: lease.intent,
+      verdict: 'unverified',
+      abandoned: true,
+      recovered: true,
+      error: message,
+      errorCode,
+      note,
+      stats: null,
+      changes: [],
+      amendments: lease.amendments ?? [],
+    });
+    try {
+      unlinkSync(leasePath(root));
+    } catch (removeError) {
+      throw new ScopeLeashError(`Could not remove the active permit: ${removeError.message}`, {
+        code: 'STATE_WRITE_FAILED',
+      });
+    }
+    return {
+      closed: true,
+      abandoned: true,
+      recovered: true,
+      report: null,
+      error: message,
+      errorCode,
+    };
+  }
   if (report.verdict !== 'pass' && !abandon) {
     return { closed: false, report };
   }

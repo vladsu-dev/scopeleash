@@ -188,6 +188,19 @@ test('directory allows accept both "test/" and a bare existing directory name', 
   assert.equal(cli(repo, ['check', '--json']).json.verdict, 'fail');
 });
 
+test('a POSIX filename with a literal backslash cannot match a slash-separated rule', { skip: process.platform === 'win32' }, (t) => {
+  const repo = makeRepo(t, baseFiles());
+  startPermit(repo);
+  write(repo, 'src\\escape.js', '// not inside the real src directory\n');
+
+  const checked = cli(repo, ['check', '--json']);
+  assert.equal(checked.status, 1);
+  assert.equal(checked.json.verdict, 'fail');
+  assert.deepEqual(checked.json.changes.map((c) => [c.path, c.inScope]), [['src\\escape.js', false]]);
+  assert.equal(checked.json.scopeViolations[0].path, 'src\\escape.js');
+  assert.equal(checked.json.scopeViolations[0].reason, 'outside-allow');
+});
+
 test('renames are detected as renames, must pass scope on both sides, and are not new files', (t) => {
   const files = { ...baseFiles(), 'docs/old-name.md': '# Old name\n\nSome content that stays.\n' };
   const repo = makeRepo(t, files);
@@ -345,6 +358,164 @@ test('ignored files and .scopeleash state never register as changes', (t) => {
   assert.equal(git(repo, ['check-ignore', 'node_modules/left-pad/index.js']).status, 0);
 });
 
+test('tracked files matched by an ignore rule stay in the baseline and are checked', (t) => {
+  const files = { ...baseFiles(), '.gitignore': 'node_modules/\n*.secret\n' };
+  const repo = makeRepo(t, files);
+  write(repo, 'config.secret', 'S=base\n');
+  git(repo, ['add', '-f', 'config.secret']);
+  git(repo, ['commit', '-qm', 'track a force-added config']);
+  startPermit(repo);
+
+  const clean = cli(repo, ['check', '--json']);
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.equal(clean.json.stats.files, 0);
+
+  write(repo, 'config.secret', 'S=outside-scope\n');
+  const checked = cli(repo, ['check', '--json']);
+  assert.equal(checked.status, 1);
+  assert.equal(checked.json.verdict, 'fail');
+  assert.deepEqual(checked.json.changes.map((c) => c.path), ['config.secret']);
+  assert.equal(checked.json.scopeViolations[0].path, 'config.secret');
+  assert.equal(checked.json.scopeViolations[0].reason, 'outside-allow');
+});
+
+test('dirty submodule worktrees never produce a silent PASS', (t) => {
+  const lib = makeRepo(t, { 'lib.js': 'export const rate = 1;\n' });
+  const repo = makeRepo(t, baseFiles());
+  git(repo, ['-c', 'protocol.file.allow=always', 'submodule', 'add', lib, 'vendor/lib']);
+  git(repo, ['commit', '-qm', 'add vendor library']);
+  startPermit(repo);
+
+  const submodule = path.join(repo, 'vendor', 'lib');
+  write(submodule, 'lib.js', 'export const rate = 100;\n');
+  write(submodule, 'untracked.txt', 'also outside the parent snapshot\n');
+  const checked = cli(repo, ['check', '--json']);
+  assert.equal(checked.status, 2);
+  assert.match(checked.stderr, /Uncommitted changes inside submodule worktree\(s\) cannot be verified: vendor\/lib/);
+  assert.equal(existsSync(leasePath(repo)), true);
+
+  const abandoned = cli(repo, ['close', '--abandon', '--note', 'submodule work is out of scope', '--json']);
+  assert.equal(abandoned.status, 0, abandoned.stderr);
+  const last = ledger(repo).at(-1);
+  assert.equal(last.event, 'permit.recovered');
+  assert.equal(last.verdict, 'unverified');
+  assert.equal(last.errorCode, 'SUBMODULE_DIRTY');
+
+  const dirtyStart = cli(repo, ['start', 'Try again', '--allow', 'src/**']);
+  assert.equal(dirtyStart.status, 2);
+  assert.match(dirtyStart.stderr, /Submodule worktrees with uncommitted changes cannot be baselined/);
+  assert.equal(existsSync(leasePath(repo)), false);
+
+  write(submodule, 'lib.js', 'export const rate = 1;\n');
+  rmSync(path.join(submodule, 'untracked.txt'));
+  const cleanStart = cli(repo, ['start', 'Clean submodule', '--allow', 'src/**', '--json']);
+  assert.equal(cleanStart.status, 0, cleanStart.stderr);
+  assert.equal(cli(repo, ['check', '--json']).status, 0);
+});
+
+test('an untracked embedded repository cannot hide worktree edits', (t) => {
+  const repo = makeRepo(t, baseFiles());
+  const nested = path.join(repo, 'vendor', 'nested');
+  mkdirSync(nested, { recursive: true });
+  git(nested, ['init', '-q']);
+  git(nested, ['config', 'user.email', 'tests@scopeleash.dev']);
+  git(nested, ['config', 'user.name', 'ScopeLeash Tests']);
+  git(nested, ['config', 'commit.gpgsign', 'false']);
+  write(nested, 'lib.js', 'export const one = 1;\n');
+  git(nested, ['add', '-A']);
+  git(nested, ['commit', '-qm', 'initial embedded repo']);
+
+  const started = cli(repo, ['start', 'Inspect an embedded checkout', '--allow', 'src/**', '--json']);
+  assert.equal(started.status, 0, started.stderr);
+  const clean = cli(repo, ['check', '--json']);
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.equal(clean.json.stats.files, 0);
+
+  write(nested, 'lib.js', 'export const one = 0;\nexport const two = 2;\n');
+  const checked = cli(repo, ['check', '--json']);
+  assert.equal(checked.status, 2);
+  assert.match(checked.stderr, /Uncommitted changes inside submodule worktree\(s\) cannot be verified: vendor\/nested/);
+  assert.equal(existsSync(leasePath(repo)), true);
+});
+
+test('a .gitattributes -diff marker cannot hide text changes from the line budgets', (t) => {
+  const files = { ...baseFiles(), '.gitattributes': '# keep diff attributes visible\n' };
+  const repo = makeRepo(t, files);
+  const started = cli(repo, [
+    'start',
+    'Tune the discount helper',
+    '--allow',
+    '.gitattributes',
+    '--allow',
+    'src/**',
+    '--max-files',
+    '10',
+    '--max-added',
+    '1',
+    '--json',
+  ]);
+  assert.equal(started.status, 0, started.stderr);
+  write(repo, '.gitattributes', '# keep diff attributes visible\nsrc/discount.js -diff\n');
+  append(repo, 'src/discount.js', Array.from({ length: 40 }, (_, i) => `// extra ${i + 1}`).join('\n') + '\n');
+
+  const checked = cli(repo, ['check', '--json']);
+  assert.equal(checked.status, 1);
+  const source = checked.json.changes.find((c) => c.path === 'src/discount.js');
+  assert.equal(source.binary, false);
+  assert.equal(source.added, 40);
+  assert.equal(checked.json.stats.added >= 40, true);
+  assert.deepEqual(checked.json.budgetViolations.map((b) => b.metric), ['maxAdded']);
+});
+
+test('repo-local info/attributes cannot hide text changes from the line budgets', (t) => {
+  const repo = makeRepo(t, baseFiles());
+  const started = cli(repo, ['start', 'Tune the discount helper', '--allow', 'src/discount.js', '--max-added', '1', '--json']);
+  assert.equal(started.status, 0, started.stderr);
+  write(repo, '.git/info/attributes', 'src/discount.js -diff\n');
+  append(repo, 'src/discount.js', Array.from({ length: 40 }, (_, i) => `// extra ${i + 1}`).join('\n') + '\n');
+
+  const checked = cli(repo, ['check', '--json']);
+  assert.equal(checked.status, 1);
+  const source = checked.json.changes[0];
+  assert.equal(source.path, 'src/discount.js');
+  assert.equal(source.binary, false);
+  assert.equal(source.added, 40);
+  assert.deepEqual(checked.json.budgetViolations.map((b) => b.metric), ['maxAdded']);
+});
+
+test('assume-unchanged and materialized skip-worktree flags cannot hide edits', (t) => {
+  const repo = makeRepo(t, baseFiles());
+  git(repo, ['update-index', '--assume-unchanged', 'src/discount.js']);
+  git(repo, ['update-index', '--skip-worktree', 'test/discount.test.js']);
+  append(repo, 'src/discount.js', '// present in the worktree before the baseline\n');
+  const started = cli(repo, [
+    'start',
+    'See the working tree, not index flags',
+    '--allow',
+    'src/discount.js',
+    '--allow',
+    'test/**',
+    '--max-added',
+    '1',
+    '--json',
+  ]);
+  assert.equal(started.status, 0, started.stderr);
+  const clean = cli(repo, ['check', '--json']);
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.equal(clean.json.stats.files, 0, 'pre-existing edits must be part of the baseline');
+
+  append(repo, 'src/discount.js', '// after baseline 1\n// after baseline 2\n');
+  append(repo, 'test/discount.test.js', '// after baseline test\n');
+  const checked = cli(repo, ['check', '--json']);
+  assert.equal(checked.status, 1);
+  const byPath = Object.fromEntries(checked.json.changes.map((c) => [c.path, c]));
+  assert.equal(byPath['src/discount.js'].added, 2);
+  assert.equal(byPath['test/discount.test.js'].added, 1);
+  assert.equal(checked.json.stats.added, 3);
+  assert.equal(checked.json.budgetViolations.find((b) => b.metric === 'maxAdded').limit, 1);
+  assert.equal(checked.json.budgetViolations.find((b) => b.metric === 'maxAdded').actual, 3);
+});
+
 test('new npm dependency fails the default zero-dependency budget; widening with a reason passes', (t) => {
   const repo = makeRepo(t, baseFiles());
   const started = startPermit(repo, ['--allow', 'package.json']);
@@ -444,6 +615,42 @@ test('a new workspace package.json counts all of its direct dependencies', (t) =
   assert.equal(checked.json.budgetViolations.some((b) => b.metric === 'maxNewDeps' && b.actual === 2), true);
 });
 
+test('a renamed non-manifest is not parsed as the baseline of the new manifest', (t) => {
+  const template = [
+    '{',
+    '  "name": "shop-tax",',
+    '  "private": true,',
+    '  "version": "0.0.0",',
+    '  "description": "tax helper metadata",',
+    '  "license": "MIT",',
+    '  "type": "module",',
+    '  "invalid": @',
+    '}',
+    '',
+  ].join('\n');
+  const files = { ...baseFiles(), 'pkg/notes.json': template };
+  const repo = makeRepo(t, files);
+  const started = cli(repo, ['start', 'Split out the tax package', '--allow', 'pkg/**', '--json']);
+  assert.equal(started.status, 0, started.stderr);
+  git(repo, ['mv', 'pkg/notes.json', 'pkg/package.json']);
+  write(
+    repo,
+    'pkg/package.json',
+    template.replace('"invalid": @', '"dependencies": {\n    "left-pad": "^1.3.0"\n  }'),
+  );
+
+  const checked = cli(repo, ['check', '--json']);
+  assert.equal(checked.status, 1);
+  assert.equal(checked.json.changes[0].status, 'renamed');
+  assert.equal(checked.json.changes[0].oldPath, 'pkg/notes.json');
+  assert.deepEqual(checked.json.unverified, []);
+  assert.deepEqual(
+    checked.json.newDependencies.map((d) => [d.name, d.spec, d.manifest]),
+    [['left-pad', '^1.3.0', 'pkg/package.json']],
+  );
+  assert.deepEqual(checked.json.budgetViolations.map((b) => b.metric), ['maxNewDeps']);
+});
+
 test('an unreadable or malformed dependency manifest fails closed as unverified', (t) => {
   const repo = makeRepo(t, baseFiles());
   startPermit(repo, ['--allow', 'package.json']);
@@ -455,6 +662,56 @@ test('an unreadable or malformed dependency manifest fails closed as unverified'
   assert.match(checked.json.unverified[0], /Could not verify dependencies in package\.json/);
   const human = cli(repo, ['check']);
   assert.match(human.stdout, /CANNOT VERIFY \(1\)/);
+});
+
+test('a malformed dependency section is unverified and never treated as an empty map', (t) => {
+  const repo = makeRepo(t, baseFiles());
+  startPermit(repo, ['--allow', 'package.json']);
+  write(repo, 'package.json', '{"name":"shop-demo","dependencies":["left-pad"]}\n');
+
+  const checked = cli(repo, ['check', '--json']);
+  assert.equal(checked.status, 1);
+  assert.equal(checked.json.verdict, 'fail');
+  assert.equal(checked.json.unverified.length, 1);
+  assert.match(checked.json.unverified[0], /Could not verify dependencies in package\.json/);
+  assert.match(checked.json.unverified[0], /"dependencies" must be an object/);
+  assert.deepEqual(checked.json.newDependencies, []);
+  assert.equal(checked.json.budgetViolations.length, 0);
+});
+
+test('a non-UTF-8 requirements file fails closed instead of hiding a dependency', (t) => {
+  const files = { ...baseFiles(), 'requirements.txt': 'requests==2.31.0\n' };
+  const repo = makeRepo(t, files);
+  const started = cli(repo, ['start', 'Bump HTTP client', '--allow', 'requirements.txt', '--json']);
+  assert.equal(started.status, 0, started.stderr);
+  write(
+    repo,
+    'requirements.txt',
+    Buffer.concat([Buffer.from('requests==2.32.0\n'), Buffer.from([0xff]), Buffer.from('evil==1.0\n')]),
+  );
+
+  const checked = cli(repo, ['check', '--json']);
+  assert.equal(checked.status, 1);
+  assert.equal(checked.json.verdict, 'fail');
+  assert.equal(checked.json.unverified.length, 1);
+  assert.match(checked.json.unverified[0], /requirements\.txt is not valid UTF-8/);
+  assert.equal(checked.json.budgetViolations.length, 0);
+});
+
+test('an unrecognized requirements line fails closed instead of being skipped', (t) => {
+  const files = { ...baseFiles(), 'requirements.txt': 'requests==2.31.0\n' };
+  const repo = makeRepo(t, files);
+  const started = cli(repo, ['start', 'Bump HTTP client', '--allow', 'requirements.txt', '--json']);
+  assert.equal(started.status, 0, started.stderr);
+  write(repo, 'requirements.txt', 'requests==2.32.0\n!!!not a requirement line\n');
+
+  const checked = cli(repo, ['check', '--json']);
+  assert.equal(checked.status, 1);
+  assert.equal(checked.json.verdict, 'fail');
+  assert.equal(checked.json.unverified.length, 1);
+  assert.match(checked.json.unverified[0], /Could not verify dependencies in requirements\.txt/);
+  assert.match(checked.json.unverified[0], /Cannot parse requirements line 2/);
+  assert.equal(checked.json.budgetViolations.length, 0);
 });
 
 test('requirements.txt dependencies are detected by normalized name', (t) => {
@@ -529,6 +786,134 @@ test('widen requires a reason, only expands the contract, and records an amendme
   const events = ledger(repo).map((entry) => entry.event);
   assert.deepEqual(events, ['permit.started', 'permit.widened']);
   assert.equal(ledger(repo).at(-1).reason, 'the test file and a short changelog entry are part of this fix');
+});
+
+test('an unreadable permit shape is reported and can be recovered with close --abandon', (t) => {
+  const repo = makeRepo(t, baseFiles());
+  startPermit(repo);
+  const lease = JSON.parse(requireText(leasePath(repo)));
+  delete lease.budget;
+  write(repo, '.scopeleash/lease.json', `${JSON.stringify(lease, null, 2)}\n`);
+
+  const status = cli(repo, ['status']);
+  assert.equal(status.status, 2);
+  assert.match(status.stderr, /unsupported shape or version: budget/);
+  assert.match(status.stderr, /close --abandon/);
+
+  const checked = cli(repo, ['check']);
+  assert.equal(checked.status, 2);
+  assert.match(checked.stderr, /unsupported shape or version: budget/);
+  assert.equal(existsSync(leasePath(repo)), true);
+
+  const recovered = cli(repo, ['close', '--abandon', '--note', 'permit file was damaged', '--json']);
+  assert.equal(recovered.status, 0, recovered.stderr);
+  assert.equal(recovered.json.recovered, true);
+  assert.equal(recovered.json.report, null);
+  assert.equal(existsSync(leasePath(repo)), false);
+  const entries = ledger(repo);
+  assert.equal(entries.at(-1).event, 'permit.recovered');
+  assert.equal(entries.at(-1).verdict, 'unverified');
+  assert.equal(entries.at(-1).note, 'permit file was damaged');
+  assert.equal(entries.at(-1).recovered, true);
+  assert.equal(cli(repo, ['start', 'Fresh start', '--allow', 'src/**']).status, 0);
+});
+
+test('invalid glob ranges are rejected before a permit is created or widened', (t) => {
+  const repo = makeRepo(t, baseFiles());
+  const badStart = cli(repo, ['start', 'Bad pattern', '--allow', '[z-a]']);
+  assert.equal(badStart.status, 2);
+  assert.match(badStart.stderr, /--allow: Invalid regular expression/);
+  assert.equal(existsSync(leasePath(repo)), false);
+
+  startPermit(repo);
+  const before = requireText(leasePath(repo));
+  const badWiden = cli(repo, ['widen', '--reason', 'bad range', '--allow', '[9-0]']);
+  assert.equal(badWiden.status, 2);
+  assert.match(badWiden.stderr, /--allow: Invalid regular expression/);
+  assert.equal(requireText(leasePath(repo)), before);
+  assert.equal(cli(repo, ['status']).status, 0);
+});
+
+test('a stored invalid glob is corrupt state and explicit abandonment recovers', (t) => {
+  const repo = makeRepo(t, baseFiles());
+  startPermit(repo);
+  const lease = JSON.parse(requireText(leasePath(repo)));
+  lease.allow = ['[z-a]'];
+  write(repo, '.scopeleash/lease.json', `${JSON.stringify(lease, null, 2)}\n`);
+
+  const checked = cli(repo, ['check']);
+  assert.equal(checked.status, 2);
+  assert.match(checked.stderr, /unsupported shape or version: allow must be an array of valid patterns/);
+  const recovered = cli(repo, ['close', '--abandon', '--note', 'bad stored pattern', '--json']);
+  assert.equal(recovered.status, 0, recovered.stderr);
+  assert.equal(recovered.json.recovered, true);
+  assert.equal(existsSync(leasePath(repo)), false);
+  assert.equal(ledger(repo).at(-1).verdict, 'unverified');
+});
+
+test('corrupt-state recovery writes the ledger before removing the broken permit', (t) => {
+  const repo = makeRepo(t, baseFiles());
+  startPermit(repo);
+  write(repo, '.scopeleash/lease.json', '{ broken\n');
+  const ledgerFile = path.join(repo, '.scopeleash', 'ledger.jsonl');
+  rmSync(ledgerFile, { force: true });
+  mkdirSync(ledgerFile);
+
+  const failed = cli(repo, ['close', '--abandon', '--note', 'corrupt state']);
+  assert.equal(failed.status, 2);
+  assert.match(failed.stderr, /Could not write the ledger/);
+  assert.equal(existsSync(leasePath(repo)), true, 'permit must survive a failed ledger write');
+
+  rmSync(ledgerFile, { recursive: true, force: true });
+  const retried = cli(repo, ['close', '--abandon', '--note', 'corrupt state', '--json']);
+  assert.equal(retried.status, 0, retried.stderr);
+  assert.equal(retried.json.recovered, true);
+  assert.equal(existsSync(leasePath(repo)), false);
+  const entries = ledger(repo);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].event, 'permit.recovered');
+  assert.equal(entries[0].verdict, 'unverified');
+  assert.equal(entries[0].note, 'corrupt state');
+});
+
+test('close --abandon can recover when the baseline snapshot is missing', (t) => {
+  const repo = makeRepo(t, baseFiles());
+  const started = startPermit(repo, ['--json']);
+  const lease = JSON.parse(requireText(leasePath(repo)));
+  lease.baselineTree = '0'.repeat(40);
+  write(repo, '.scopeleash/lease.json', `${JSON.stringify(lease, null, 2)}\n`);
+
+  const checked = cli(repo, ['check']);
+  assert.equal(checked.status, 2);
+  assert.match(checked.stderr, /baseline snapshot is missing/);
+  assert.match(checked.stderr, /close --abandon --note "baseline lost"/);
+
+  const refused = cli(repo, ['close', '--note', 'done']);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /baseline snapshot is missing/);
+  assert.equal(existsSync(leasePath(repo)), true);
+
+  const abandoned = cli(repo, ['close', '--abandon', '--note', 'baseline lost', '--json']);
+  assert.equal(abandoned.status, 0, abandoned.stderr);
+  assert.deepEqual(
+    {
+      closed: abandoned.json.closed,
+      abandoned: abandoned.json.abandoned,
+      recovered: abandoned.json.recovered,
+      report: abandoned.json.report,
+    },
+    { closed: true, abandoned: true, recovered: true, report: null },
+  );
+  assert.match(abandoned.json.error, /baseline snapshot is missing/);
+  assert.equal(existsSync(leasePath(repo)), false);
+  const last = ledger(repo).at(-1);
+  assert.equal(last.event, 'permit.recovered');
+  assert.equal(last.permitId, started.json.id);
+  assert.equal(last.verdict, 'unverified');
+  assert.equal(last.abandoned, true);
+  assert.equal(last.note, 'baseline lost');
+  assert.match(last.error, /baseline snapshot is missing/);
+  assert.equal(cli(repo, ['start', 'Fresh start', '--allow', 'src/**']).status, 0);
 });
 
 test('abandoning records the failing receipt and requires a note', (t) => {
@@ -631,6 +1016,27 @@ test('reports usage and environment errors with exit code 2', (t) => {
   const version = cli(repo, ['--version']);
   assert.equal(version.status, 0);
   assert.match(version.stdout, /^\d+\.\d+\.\d+/);
+});
+
+test('flags belonging to another command are rejected, never silently ignored', (t) => {
+  const repo = makeRepo(t, baseFiles());
+  startPermit(repo, ['--max-added', '5']);
+  const beforeLease = requireText(leasePath(repo));
+  const beforeLedger = requireText(path.join(repo, '.scopeleash', 'ledger.jsonl'));
+  const rejected = [
+    [['check', '--max-added', '500'], /Unknown option "--max-added"/],
+    [['check', '--allow', 'src/**', '--abandon'], /Unknown option "--allow"/],
+    [['widen', '--allow', 'src/other.js', '--forbid', 'src/discount.js', '--reason', 'test'], /Unknown option "--forbid"/],
+    [['status', '--allow', 'src/**'], /Unknown option "--allow"/],
+    [['close', '--reason', 'test'], /Unknown option "--reason"/],
+  ];
+  for (const [args, message] of rejected) {
+    const result = cli(repo, args);
+    assert.equal(result.status, 2, `${args.join(' ')}: ${result.stderr}`);
+    assert.match(result.stderr, message);
+  }
+  assert.equal(requireText(leasePath(repo)), beforeLease);
+  assert.equal(requireText(path.join(repo, '.scopeleash', 'ledger.jsonl')), beforeLedger);
 });
 
 test('start works in a repository with no commits yet', (t) => {

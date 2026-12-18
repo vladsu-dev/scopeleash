@@ -27,9 +27,15 @@ function parsePackageJson(text) {
   }
   const deps = new Map();
   for (const section of NPM_SECTIONS) {
+    if (!(section in doc)) continue;
     const group = doc[section];
-    if (!group || typeof group !== 'object' || Array.isArray(group)) continue;
+    if (group === null || typeof group !== 'object' || Array.isArray(group)) {
+      throw new Error(`"${section}" must be an object`);
+    }
     for (const [name, spec] of Object.entries(group)) {
+      if (typeof spec !== 'string') {
+        throw new Error(`"${section}.${name}" must be a string`);
+      }
       if (!deps.has(name)) deps.set(name, { spec: String(spec), section });
     }
   }
@@ -42,13 +48,15 @@ function parsePackageJson(text) {
  */
 function parseRequirements(text) {
   const deps = new Map();
-  for (const rawLine of text.split(/\r?\n/)) {
+  for (const [index, rawLine] of text.split(/\r?\n/).entries()) {
     const line = rawLine.replace(/\s+#.*$/, '').split(' #')[0].trim();
     if (!line || line.startsWith('#')) continue;
     if (line.startsWith('-')) continue; // options such as -r, -e, --index-url
     if (/^(git\+|https?:|file:|\.{1,2}\/|\/)/i.test(line)) continue; // bare URL / local path
     const match = /^([A-Za-z0-9][A-Za-z0-9._-]*)/.exec(line);
-    if (!match) continue;
+    if (!match) {
+      throw new Error(`Cannot parse requirements line ${index + 1}: ${line.slice(0, 120)}`);
+    }
     const name = match[1].toLowerCase().replace(/[-_.]+/g, '-');
     const spec = line.slice(match[0].length).trim();
     if (!deps.has(name)) deps.set(name, { spec: spec || '*', section: 'requirements' });
@@ -104,20 +112,23 @@ export function collectNewDependencies(root, baseTree, currentTree, changes) {
   };
 
   for (const change of changes) {
-    if (change.status === 'deleted' || change.oldPath) {
-      // A manifest under its old name disappearing does not add dependencies.
-      if (change.status === 'deleted') continue;
-      if (change.oldPath && change.oldPath !== change.path) {
-        // Destination matters: new file named requirements.txt or package.json
-        // is compared against the old path only when its kind matches.
-      }
-    }
+    // A manifest under its old name disappearing does not add dependencies.
+    if (change.status === 'deleted') continue;
     const kind = manifestKind(change.path);
     if (!kind) continue;
-    const oldText = change.oldPath
-      ? readTreeFile(root, baseTree, change.oldPath)
-      : readTreeFile(root, baseTree, change.path);
-    const newText = readTreeFile(root, currentTree, change.path);
+    const oldPath = change.oldPath ?? change.path;
+    const oldKind = change.oldPath ? manifestKind(change.oldPath) : kind;
+    let oldText = null;
+    let newText = null;
+    try {
+      // A rename from another file type has no baseline dependencies: the new
+      // manifest is compared against an empty map, not parsed as its old kind.
+      if (oldKind === kind) oldText = readTreeFile(root, baseTree, oldPath);
+      newText = readTreeFile(root, currentTree, change.path);
+    } catch (error) {
+      issues.push(`Could not read ${change.path} for dependency verification: ${error.message}`);
+      continue;
+    }
     visit(change.path, oldText, newText, Boolean(change.binary));
   }
 

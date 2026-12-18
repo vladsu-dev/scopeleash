@@ -8,7 +8,7 @@
 
 <p align="center">
   <img alt="status: v0.1.0 preview" src="https://img.shields.io/badge/status-v0.1.0_preview-D7FF4F?style=flat-square&labelColor=151A13">
-  <img alt="Node.js 20+" src="https://img.shields.io/badge/node-%E2%89%A520-5FA04E?style=flat-square&labelColor=151A13">
+  <img alt="Node.js 22+" src="https://img.shields.io/badge/node-%E2%89%A522-5FA04E?style=flat-square&labelColor=151A13">
   <img alt="zero runtime dependencies" src="https://img.shields.io/badge/runtime_deps-0-D7FF4F?style=flat-square&labelColor=151A13">
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square&labelColor=151A13">
 </p>
@@ -43,9 +43,10 @@ The rules are small enough to hold in your head:
 
 ## Quick start
 
-Requirements: **Node.js 20+**, **Git 2.30+**, and a Git repository. There are
-no runtime dependencies. The first npm release is not out yet, so install from
-this folder:
+Requirements: **Node.js 22+**, **Git 2.40+**, and a Git repository. There are
+no runtime dependencies. The package is not yet in the npm registry; source and
+releases are public at [vladsu-dev/scopeleash](https://github.com/vladsu-dev/scopeleash).
+Install from a checkout:
 
 ```sh
 npm install --global .
@@ -95,7 +96,7 @@ plus a random suffix.
 | **Paths** | Every changed path must match an `--allow` rule and must not match any `--forbid` rule. Forbid always wins. Both sides of a rename are checked. |
 | **Syntax** | Repository-relative globs: `*`, `**`, `?`, `[abc]`, `[!abc]`. `*` does not cross `/`; `**/` also matches zero directories. A trailing `/` or an existing directory at start means `dir/**`. |
 | **Size budgets** | Changed files, added diff lines, deleted diff lines, newly added files, and new direct dependencies. All five are checked. |
-| **Changes counted** | Tracked modifications, additions, deletions, renames, mode changes and untracked non-ignored files. Binary files count toward file totals but have no line counts. `.scopeleash/` is never counted. |
+| **Changes counted** | Tracked modifications, additions, deletions, renames, mode changes and untracked non-ignored files. Binary files (detected from their bytes) count toward file totals but have no line counts. Git index flags (`assume-unchanged`, materialized `skip-worktree`) and diff attributes (`.gitattributes`, `.git/info/attributes`, global/system) do not hide worktree edits or text line counts from verification. `.scopeleash/` is never counted. |
 | **Dependencies** | Direct named dependencies in touched `package.json` and `requirements*.txt` / `requirements/*.txt` files. Updating the specifier of an existing dependency is not a new dependency. |
 | **Uncertainty** | A corrupt permit, Git failure, or unparseable touched manifest never auto-corrects and never passes silently. State/Git problems exit `2` with no verdict; an unverifiable manifest makes the verdict `FAIL`. |
 
@@ -184,9 +185,15 @@ ScopeLeash is a **cooperative audit guardrail**, not a security boundary.
   not verify *who* ran `widen` or `close --abandon`. The DSH tool offers only
   `status` and `check`, but a shell-capable agent could still call the CLI if
   your environment allows it.
-- Ignored files are outside Git's diff, and someone who deliberately edits
-  `.git` or `.scopeleash/` can distort evidence. Run this as a guardrail in a
-  process where the agent is not actively attacking the audit trail.
+- Untracked ignored files are outside Git's diff, and someone who deliberately
+  edits `.git` or `.scopeleash/` can distort evidence. Run this as a guardrail
+  in a process where the agent is not actively attacking the audit trail.
+- Submodule worktrees (and untracked nested Git repositories captured as
+  gitlinks) are not recursively snapshotted. A clean pointer is checked as a
+  normal changed path, but uncommitted or untracked files inside are not
+  attributed to its allow rules. `start` refuses a dirty nested worktree and
+  `check` returns `NO VERDICT` while one is dirty; commit inside it or keep
+  that work outside the permit.
 - Dependency checks are intentionally limited: direct named dependencies in
   touched `package.json` and `requirements*.txt` only. Lockfiles, transitive
   dependencies, `-r`/`-e`/VCS/URL requirements, Cargo, Go, Poetry and others
@@ -201,7 +208,7 @@ behaviour, treat it as a bug in the documentation — please open an issue.
 ## Development
 
 ```sh
-npm test          # 40 tests: core, glob matching, DSH plugin
+npm test          # node:test suite: core, glob matching, DSH plugin
 npm run demo      # end-to-end leak → widen → pass → close in a temp repo
 npm run check     # package, docs, locales, entry points
 ```
@@ -219,8 +226,8 @@ The implementation is deliberately small:
 | `index.js`, `cordis.patch.yml`, `locale/` | DeepSeek Harness host bundle |
 
 Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). The
-[CHANGELOG.md](CHANGELOG.md) tracks releases. CI runs the suite on Node 20, 22
-and 24 on Linux and macOS.
+[CHANGELOG.md](CHANGELOG.md) tracks releases. CI runs the suite on Node 22 and
+24 on Linux and macOS.
 
 ## Roadmap
 

@@ -11,7 +11,7 @@ deterministic, local, dependency-free, and honest about what a check can prove.
 
 ## Development
 
-Requirements: Node.js 20 or newer and Git 2.30 or newer.
+Requirements: Node.js 22 or newer and Git 2.40 or newer.
 
 ```sh
 npm test          # node:test suite: core, glob matcher, DSH plugin
@@ -59,9 +59,12 @@ environment or state errors.
 ## DSH plugin
 
 The plugin entry is `index.js`, declared by `dsh.bundle.patch` in
-`package.json`. It is host-only and registers a single tool. Do not add
-mutating actions without a separate design discussion: the value of the tool is
-that an agent can inspect and check, but cannot rewrite the contract.
+`package.json`. The package root export `"."` must resolve to that same plugin
+entry because DSH mounts the package name `scopeleash`; `npm run check` verifies
+this through Node's package self-reference. It is host-only and registers a
+single tool. Do not add mutating actions without a separate design discussion:
+the value of the tool is that an agent can inspect and check, but cannot
+rewrite the contract.
 
 ## Reporting security issues
 
@@ -69,6 +72,7 @@ Read [the security model](docs/SECURITY-MODEL.md) first. If you find a way to
 turn a FAIL into a PASS while a real diff still exists, or another issue that
 breaks the stated guarantees, please use GitHub's private vulnerability
 reporting for this repository rather than a public issue.
+Use the [private vulnerability report form](https://github.com/vladsu-dev/scopeleash/security/advisories/new).
 
 ## License
 

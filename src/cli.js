@@ -95,10 +95,12 @@ Exit codes
  * @param {{ booleans?: string[], singles?: string[], multis?: string[] }} spec
  */
 function parseFlags(argv, spec = {}) {
-  const booleans = new Set(['json', 'color', 'help', 'abandon', ...(spec.booleans ?? [])]);
-  const singles = new Set(['intent', 'reason', 'note', ...(spec.singles ?? [])]);
-  const multis = new Set(['allow', 'forbid', ...(spec.multis ?? [])]);
-  for (const key of BUDGET_KEYS) singles.add(flagForBudget(key).slice(2));
+  const booleans = new Set(['json', 'color', 'help', ...(spec.booleans ?? [])]);
+  const singles = new Set(spec.singles ?? []);
+  const multis = new Set(spec.multis ?? []);
+  if (spec.budgets) {
+    for (const key of BUDGET_KEYS) singles.add(flagForBudget(key).slice(2));
+  }
   const options = { _: [] };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -200,7 +202,11 @@ export function runCli(argv) {
     const rest = argv.slice(1);
     switch (command) {
       case 'start': {
-        const options = parseFlags(rest);
+        const options = parseFlags(rest, {
+          singles: ['intent'],
+          multis: ['allow', 'forbid'],
+          budgets: true,
+        });
         if (options.help) {
           process.stdout.write(helpText());
           return 0;
@@ -232,7 +238,11 @@ export function runCli(argv) {
         return report.verdict === 'pass' ? 0 : 1;
       }
       case 'widen': {
-        const options = parseFlags(rest);
+        const options = parseFlags(rest, {
+          singles: ['reason'],
+          multis: ['allow'],
+          budgets: true,
+        });
         if (options.help) {
           process.stdout.write(helpText());
           return 0;
@@ -248,7 +258,10 @@ export function runCli(argv) {
         return 0;
       }
       case 'close': {
-        const options = parseFlags(rest);
+        const options = parseFlags(rest, {
+          booleans: ['abandon'],
+          singles: ['note'],
+        });
         if (options.help) {
           process.stdout.write(helpText());
           return 0;
@@ -258,8 +271,8 @@ export function runCli(argv) {
         if (options.json) printJson(result);
         else if (result.recovered) {
           process.stdout.write(
-            `The active permit could not be read: ${result.error}\n` +
-              'Permit closed as ABANDONED — the recovery is recorded in .scopeleash/ledger.jsonl.\n' +
+            `The active permit could not be verified: ${result.error}\n` +
+              'Permit closed as ABANDONED (unverified) — the recovery is recorded in .scopeleash/ledger.jsonl.\n' +
               'Start a fresh permit with: scopeleash start "<intent>" --allow <path-or-glob>\n',
           );
         } else {

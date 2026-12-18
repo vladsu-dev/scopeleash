@@ -22,8 +22,9 @@ test('normalizePattern rejects root, parent traversal and absolute patterns', ()
   }
 });
 
-test('normalizePath strips ./ and converts backslashes', () => {
-  assert.equal(normalizePath('./src\\a.js'), 'src/a.js');
+test('normalizePath strips ./ but keeps literal backslashes in a Git path', () => {
+  assert.equal(normalizePath('./src/a.js'), 'src/a.js');
+  assert.equal(normalizePath('./src\\a.js'), 'src\\a.js');
 });
 
 test('* never crosses a slash, ** does', () => {

@@ -75,13 +75,14 @@ A typical agent instruction is simply:
 
 ## Install
 
-The bundle is not yet published to npm. Until it is, use a local checkout of
-this repository: in DeepSeek Harness open **Plugins → Add plugin** and choose the
+The bundle is not yet published to npm. Source and releases are public at
+[vladsu-dev/scopeleash](https://github.com/vladsu-dev/scopeleash). Use a local
+checkout: in DeepSeek Harness open **Plugins → Add plugin** and choose the
 checkout folder (or install it with `plugin_manager` `install_bundle`). The
-package already declares its host bundle patch in `package.json`, its icon,
-and English, Russian and Chinese descriptions in `locale/`.
+package declares its host bundle patch in `package.json`, its icon, and English,
+Russian and Chinese descriptions in `locale/`.
 
-The CLI needs Node.js 20+ and Git 2.30+. There are no third-party runtime
+The CLI needs Node.js 22+ and Git 2.40+. There are no third-party runtime
 dependencies. To use the terminal commands from the checkout:
 
 ```sh
@@ -92,8 +93,9 @@ npm install --global .
 
 - Runs locally in the host process and uses the repository's local Git
   executable. No network calls, accounts, API keys, or telemetry.
-- `status` reads the permit. `check` may write temporary snapshot objects under
-  `.scopeleash/` and in the repository's Git object database, like the CLI. It
+- `status` reads the permit. `check` may create a temporary index file under
+  `.scopeleash/`, refresh `.scopeleash/.gitignore`, and write loose snapshot and
+  empty-tree objects to the repository's Git object database, like the CLI. It
   never edits the active permit and never changes your real Git index or HEAD.
 - `.scopeleash/` is self-ignored and excluded from the diff.
 - Works on the repository associated with the agent session, including when
@@ -105,6 +107,13 @@ writes. Dependency checks cover direct named dependencies in touched
 `package.json` and `requirements*.txt` files only. See
 [the security model](../docs/SECURITY-MODEL.md) and the
 [README](../README.md) for the full list of limits.
+
+Submodule worktrees (and untracked nested Git repositories captured as
+gitlinks) are not recursively snapshotted: a clean pointer is checked as a
+changed path, but uncommitted changes inside make the result `NO VERDICT`
+rather than a silent PASS. Git attributes and index flags cannot hide
+materialized text edits or line counts; byte-detected binary files count toward
+file totals but have no line counts.
 
 ## License
 

@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        node: [20, 22, 24]
+        node: [22, 24]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,3 +21,19 @@ jobs:
       - run: npm test
       - run: npm run check
       - run: npm run demo
+
+  package:
+    name: Pack and install tarball
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm pack --silent
+      - run: npm install --prefix "$RUNNER_TEMP/scopeleash-install" ./scopeleash-*.tgz
+      - name: Run installed CLI and import package root
+        working-directory: ${{ runner.temp }}/scopeleash-install
+        run: |
+          ./node_modules/.bin/scopeleash --version
+          node --input-type=module -e "import('scopeleash').then((m) => { if (m.name !== 'scopeleash' || typeof m.apply !== 'function' || !m.inject.includes('tools')) process.exit(1); console.log('package root exposes the DSH plugin'); })"

@@ -5,15 +5,25 @@
   "type": "module",
   "license": "MIT",
   "icon": "./icon.svg",
+  "homepage": "https://github.com/vladsu-dev/scopeleash#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vladsu-dev/scopeleash.git"
+  },
+  "bugs": {
+    "url": "https://github.com/vladsu-dev/scopeleash/issues"
+  },
   "main": "./index.js",
   "engines": {
-    "node": ">=20"
+    "node": ">=22",
+    "dsh": "^0.3.0-rc.4"
   },
   "bin": {
     "scopeleash": "./bin/scopeleash.js"
   },
   "exports": {
-    ".": "./src/lease.js",
+    ".": "./index.js",
+    "./lease": "./src/lease.js",
     "./glob": "./src/glob.js",
     "./dsh": "./index.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
