@@ -31,7 +31,13 @@ for (const rel of [
   requireFile(rel);
 }
 
-for (const target of Object.values(pkg.bin ?? {})) requireFile(target, 'bin target');
+for (const target of Object.values(pkg.bin ?? {})) {
+  requireFile(target, 'bin target');
+  // npm 12 silently strips bin entries that start with "./" when publishing.
+  if (typeof target === 'string' && target.startsWith('./')) {
+    problems.push(`bin target must not start with "./": ${target}`);
+  }
+}
 requireFile(pkg.main, 'main entry');
 if (pkg.icon) requireFile(pkg.icon, 'icon');
 

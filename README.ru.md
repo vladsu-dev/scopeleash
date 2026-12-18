@@ -7,7 +7,7 @@
 <p align="center"><strong>Промпт просит агента не выходить за рамки.<br>ScopeLeash показывает по диффу, послушался ли он.</strong></p>
 
 <p align="center">
-  <img alt="статус: v0.1.0 preview" src="https://img.shields.io/badge/status-v0.1.0_preview-D7FF4F?style=flat-square&labelColor=151A13">
+  <img alt="статус: v0.1.1 preview" src="https://img.shields.io/badge/status-v0.1.1_preview-D7FF4F?style=flat-square&labelColor=151A13">
   <img alt="Node.js 22+" src="https://img.shields.io/badge/node-%E2%89%A522-5FA04E?style=flat-square&labelColor=151A13">
   <img alt="ноль runtime-зависимостей" src="https://img.shields.io/badge/runtime_deps-0-D7FF4F?style=flat-square&labelColor=151A13">
   <img alt="лицензия MIT" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square&labelColor=151A13">

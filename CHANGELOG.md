@@ -4,6 +4,15 @@ All notable changes to ScopeLeash are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and releases follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] — 2026-12-19
+
+### Fixed
+
+- The published `bin` entry now uses the package-relative path
+  `bin/scopeleash.js`. npm 12 strips `bin` entries that start with `./` during
+  publish, which left the initial npm staging build without a `scopeleash`
+  executable. The prepack check now rejects leading `./` in `bin` targets.
+
 ## [0.1.0] — 2026-12-19
 
 First public preview. Built as a zero-dependency Node.js CLI and library.
