@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="ScopeLeash">
+  <rect width="64" height="64" rx="15" fill="#10130F"/>
+  <path d="M19 22c-6 0-9 4.5-9 10s3 10 9 10h7" fill="none" stroke="#D7FF4F" stroke-width="5" stroke-linecap="round"/>
+  <path d="M45 42c6 0 9-4.5 9-10s-3-10-9-10h-7" fill="none" stroke="#D7FF4F" stroke-width="5" stroke-linecap="round"/>
+  <rect x="24" y="25" width="16" height="14" rx="3.5" fill="#F6F3E8"/>
+  <path d="M29 32h6" stroke="#10130F" stroke-width="2.6" stroke-linecap="round"/>
+</svg>

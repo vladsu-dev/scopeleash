@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "ScopeLeash",
+    "description": "A scope permit for AI coding agents: agree on the blast radius before the first edit, then verify the diff stayed inside it.",
+    "detail": "detail/DETAIL.md"
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "name": "scopeleash",
+  "version": "0.1.0",
+  "description": "A scope permit for AI coding agents: agree on the blast radius before the first edit, then verify the real Git diff stayed inside the agreed paths and budgets.",
+  "type": "module",
+  "license": "MIT",
+  "icon": "./icon.svg",
+  "main": "./index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "scopeleash": "./bin/scopeleash.js"
+  },
+  "exports": {
+    ".": "./src/lease.js",
+    "./glob": "./src/glob.js",
+    "./dsh": "./index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "bin",
+    "src",
+    "test",
+    "scripts",
+    "assets",
+    "docs",
+    "index.js",
+    "cordis.patch.yml",
+    "icon.svg",
+    "locale",
+    "detail",
+    "README.md",
+    "README.ru.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "demo": "node scripts/demo.js",
+    "check": "node scripts/check-package.js",
+    "prepack": "node scripts/check-package.js"
+  },
+  "keywords": [
+    "ai-agents",
+    "coding-agents",
+    "agent-guardrails",
+    "scope",
+    "permit",
+    "code-review",
+    "git",
+    "developer-tools",
+    "dsh-plugin",
+    "deepseek-harness"
+  ]
+}

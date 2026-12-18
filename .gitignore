@@ -1,0 +1,4 @@
+node_modules/
+.scopeleash/
+*.tgz
+.DS_Store
