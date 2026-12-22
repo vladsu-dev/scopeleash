@@ -69,5 +69,3 @@ READMEs and project pages on that date; re-check before relying on any detail.
 - **"Scope guard" is no longer an empty phrase.** Nearby projects validate the
   demand, and some may add permit-like workflows. Distribution and a crisp
   promise matter more than the feature list.
-
-See [MARKET.ru.md](MARKET.ru.md) for the wider five-idea comparison and sources.

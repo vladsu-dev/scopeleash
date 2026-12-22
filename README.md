@@ -168,9 +168,7 @@ them:
 | Diff-budget linters | Measure a diff against rules, scores or size limits, often in CI. | ScopeLeash centres the human-authored permit created **before** edits, with allow/forbid paths, a baseline that excludes earlier work, audited widening, and a closeout receipt. |
 | Sandboxes and permission prompts | Prevent or interrupt an action before it happens. | ScopeLeash is after-the-fact evidence, not prevention. Use a sandbox for containment; use ScopeLeash to make "what did we approve?" reviewable. |
 
-The [market notes](docs/MARKET.ru.md) record the December 2026 review of all
-five original ideas and the competitors checked before choosing this wedge.
-Our positioning is deliberately narrow: **not "lint your diff", but "was this
+ScopeLeash is deliberately narrow: **not "lint your diff", but "was this
 diff inside the permission we wrote down?"**
 
 ## Limits, stated up front
